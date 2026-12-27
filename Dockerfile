@@ -1,4 +1,4 @@
-# MusicBoxGift Fast 30s Preview Worker — ACE-Step 1.5 (MIT License)
+# MusicBoxGift Fast 30s Preview Worker — ACE-Step 1.5 XL (4B DiT + 5Hz LM, MIT License)
 FROM nvidia/cuda:12.8.1-cudnn-runtime-ubuntu22.04
 
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -7,9 +7,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HF_HOME=/runpod-volume/hf \
     HUGGINGFACE_HUB_CACHE=/runpod-volume/hf/hub \
     ACESTEP_CHECKPOINT_DIR=/runpod-volume/acestep-checkpoints \
-    ACESTEP_CONFIG_PATH=acestep-v15-turbo \
-    ACESTEP_INIT_LLM=false \
+    ACESTEP_CONFIG_PATH=acestep-v15-xl-turbo \
+    ACESTEP_INIT_LLM=true \
     ACESTEP_LM_BACKEND=pt \
+    ACESTEP_LM_MODEL_PATH=acestep-5Hz-lm-1.7B \
     ACESTEP_API_PORT=8001 \
     PATH="/root/.local/bin:${PATH}"
 

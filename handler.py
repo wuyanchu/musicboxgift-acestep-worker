@@ -1,9 +1,9 @@
 """
-MusicBoxGift RunPod Serverless Handler for ACE-Step 1.5 (Fast 30s Chorus Preview Engine).
+MusicBoxGift RunPod Serverless Handler for ACE-Step 1.5 XL (4B DiT + 5Hz LM).
 
 Starts the official `acestep-api` server locally on 127.0.0.1:8001 once per container,
-submits text-to-music tasks via POST /release_task, polls POST /query_result,
-and returns the generated MP3 as base64 (zero external S3/R2 bucket config required).
+submits text-to-music tasks via POST /release_task with 5Hz LM thinking enabled,
+polls POST /query_result, and returns the generated MP3 as base64.
 """
 
 import base64
@@ -16,7 +16,7 @@ from typing import Any, Optional
 import requests
 import runpod
 
-WORKER_VERSION = "v3-dit-only"
+WORKER_VERSION = "v4-xl-turbo-lm"
 ACESTEP_DIR = "/app/ace-step"
 ACESTEP_PORT = int(os.environ.get("ACESTEP_API_PORT", "8001"))
 ACESTEP_BASE_URL = f"http://127.0.0.1:{ACESTEP_PORT}"
@@ -37,7 +37,7 @@ def read_api_log_tail(max_chars: int = 1200) -> str:
 
 
 def ensure_acestep_api_running() -> None:
-    """Start ACE-Step 1.5 local REST API server once and wait until healthy."""
+    """Start ACE-Step 1.5 XL local REST API server once and wait until healthy."""
     global _api_proc, _api_log_file
 
     if _api_proc is not None and _api_proc.poll() is None:
@@ -46,14 +46,16 @@ def ensure_acestep_api_running() -> None:
     env = os.environ.copy()
     env.setdefault("ACESTEP_API_HOST", "127.0.0.1")
     env.setdefault("ACESTEP_API_PORT", str(ACESTEP_PORT))
-    # Fast DiT-only mode by default (avoids LM VRAM/RAM OOM on 16-24GB containers)
-    env.setdefault("ACESTEP_CONFIG_PATH", "acestep-v15-turbo")
-    env.setdefault("ACESTEP_INIT_LLM", "false")
+    # 4B XL Turbo DiT + 1.7B 5Hz LM on PyTorch backend (fits comfortably in 24GB L4 VRAM)
+    env.setdefault("ACESTEP_CONFIG_PATH", "acestep-v15-xl-turbo")
+    env.setdefault("ACESTEP_INIT_LLM", "true")
     env.setdefault("ACESTEP_LM_BACKEND", "pt")
+    env.setdefault("ACESTEP_LM_MODEL_PATH", "acestep-5Hz-lm-1.7B")
 
     print(
         f"[acestep-worker {WORKER_VERSION}] Launching ACE-Step 1.5 API "
-        f"(model={env.get('ACESTEP_CONFIG_PATH')}, init_llm={env.get('ACESTEP_INIT_LLM')}) "
+        f"(model={env.get('ACESTEP_CONFIG_PATH')}, lm={env.get('ACESTEP_LM_MODEL_PATH')}, "
+        f"init_llm={env.get('ACESTEP_INIT_LLM')}, backend={env.get('ACESTEP_LM_BACKEND')}) "
         f"on port {ACESTEP_PORT}...",
         flush=True,
     )
@@ -80,8 +82,8 @@ def ensure_acestep_api_running() -> None:
         stderr=subprocess.STDOUT,
     )
 
-    # Wait up to 8 minutes for first-time model download + GPU warmup
-    deadline = time.time() + 480
+    # Wait up to 10 minutes for first-time XL (9GB) + LM (3.5GB) download + GPU warmup
+    deadline = time.time() + 600
     while time.time() < deadline:
         if _api_proc.poll() is not None:
             tail = read_api_log_tail()
@@ -92,7 +94,7 @@ def ensure_acestep_api_running() -> None:
             r = requests.get(f"{ACESTEP_BASE_URL}/health", timeout=3)
             if r.status_code == 200:
                 print(
-                    f"[acestep-worker {WORKER_VERSION}] ACE-Step 1.5 API is healthy!",
+                    f"[acestep-worker {WORKER_VERSION}] ACE-Step 1.5 XL API is healthy!",
                     flush=True,
                 )
                 return
@@ -102,7 +104,7 @@ def ensure_acestep_api_running() -> None:
 
     tail = read_api_log_tail()
     raise RuntimeError(
-        f"[{WORKER_VERSION}] Timed out waiting for ACE-Step 1.5 API. Log: {tail}"
+        f"[{WORKER_VERSION}] Timed out waiting for ACE-Step 1.5 XL API. Log: {tail}"
     )
 
 
@@ -185,14 +187,15 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
         duration = max(15, min(duration, 60))
         vocal_language = str(job_input.get("vocal_language") or "yue").strip()
 
-        # Respect ACESTEP_INIT_LLM env var: disable thinking when LM is off
-        llm_enabled = os.environ.get("ACESTEP_INIT_LLM", "false").lower() == "true"
-        thinking = bool(job_input.get("thinking", False)) and llm_enabled
+        llm_enabled = os.environ.get("ACESTEP_INIT_LLM", "true").lower() == "true"
+        thinking = bool(job_input.get("thinking", True)) and llm_enabled
+        model_name = os.environ.get("ACESTEP_CONFIG_PATH", "acestep-v15-xl-turbo")
+        is_turbo = "turbo" in model_name.lower()
 
         if not prompt or not lyrics:
             return {"error": "Both prompt (style_prompt) and lyrics are required."}
 
-        payload = {
+        payload: dict[str, Any] = {
             "prompt": prompt,
             "lyrics": lyrics,
             "audio_duration": duration,
@@ -200,9 +203,12 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
             "audio_format": "mp3",
             "batch_size": 1,
             "thinking": thinking,
-            "shift": 3.0,
+            "shift": 3.0 if is_turbo else 1.0,
             "use_random_seed": True,
         }
+        if not is_turbo:
+            payload["inference_steps"] = 50
+            payload["guidance_scale"] = 7.0
 
         t0 = time.time()
         release_res = requests.post(
@@ -278,7 +284,7 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
             "content_type": "audio/mpeg",
             "duration_seconds": duration,
             "generation_seconds": elapsed,
-            "engine": "acestep-1.5",
+            "engine": "acestep-1.5-xl",
             "worker_version": WORKER_VERSION,
         }
     except Exception as exc:
