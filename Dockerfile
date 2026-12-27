@@ -10,7 +10,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     ACESTEP_CONFIG_PATH=acestep-v15-xl-turbo \
     ACESTEP_INIT_LLM=true \
     ACESTEP_LM_BACKEND=pt \
-    ACESTEP_LM_MODEL_PATH=acestep-5Hz-lm-1.7B \
+    ACESTEP_LM_MODEL_PATH=acestep-5Hz-lm-0.6B \
     ACESTEP_API_PORT=8001 \
     PATH="/root/.local/bin:${PATH}"
 

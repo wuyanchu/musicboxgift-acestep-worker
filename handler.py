@@ -16,7 +16,7 @@ from typing import Any, Optional
 import requests
 import runpod
 
-WORKER_VERSION = "v4-xl-turbo-lm"
+WORKER_VERSION = "v5-xl-lazy-init"
 ACESTEP_DIR = "/app/ace-step"
 ACESTEP_PORT = int(os.environ.get("ACESTEP_API_PORT", "8001"))
 ACESTEP_BASE_URL = f"http://127.0.0.1:{ACESTEP_PORT}"
@@ -46,11 +46,11 @@ def ensure_acestep_api_running() -> None:
     env = os.environ.copy()
     env.setdefault("ACESTEP_API_HOST", "127.0.0.1")
     env.setdefault("ACESTEP_API_PORT", str(ACESTEP_PORT))
-    # 4B XL Turbo DiT + 1.7B 5Hz LM on PyTorch backend (fits comfortably in 24GB L4 VRAM)
+    # 4B XL Turbo DiT + 0.6B 5Hz LM on PyTorch backend (fast load, fits easily in 24GB L4)
     env.setdefault("ACESTEP_CONFIG_PATH", "acestep-v15-xl-turbo")
     env.setdefault("ACESTEP_INIT_LLM", "true")
     env.setdefault("ACESTEP_LM_BACKEND", "pt")
-    env.setdefault("ACESTEP_LM_MODEL_PATH", "acestep-5Hz-lm-1.7B")
+    env.setdefault("ACESTEP_LM_MODEL_PATH", "acestep-5Hz-lm-0.6B")
 
     print(
         f"[acestep-worker {WORKER_VERSION}] Launching ACE-Step 1.5 API "
@@ -294,5 +294,7 @@ def handler(job: dict[str, Any]) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    ensure_acestep_api_running()
+    # Register RunPod worker immediately (<1s) so Initialization Timeout never triggers rollback;
+    # ensure_acestep_api_running() loads the XL + LM models lazily on the first job.
+    print(f"[acestep-worker {WORKER_VERSION}] Worker ready (lazy init).", flush=True)
     runpod.serverless.start({"handler": handler})
