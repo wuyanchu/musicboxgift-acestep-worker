@@ -8,8 +8,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
     HUGGINGFACE_HUB_CACHE=/runpod-volume/hf/hub \
     ACESTEP_CHECKPOINT_DIR=/runpod-volume/acestep-checkpoints \
     ACESTEP_CONFIG_PATH=acestep-v15-turbo \
+    ACESTEP_INIT_LLM=false \
     ACESTEP_LM_BACKEND=pt \
-    ACESTEP_LM_MODEL_PATH=acestep-5Hz-lm-0.6B \
     ACESTEP_API_PORT=8001 \
     PATH="/root/.local/bin:${PATH}"
 
